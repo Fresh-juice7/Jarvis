@@ -78,6 +78,14 @@ object Speaker {
         return pretty(next)
     }
 
+    private val acks = listOf(
+        "Right away, sir.", "Yes, sir.", "Certainly, sir.",
+        "On it, sir.", "As you wish, sir.", "Of course, sir."
+    )
+
+    /** Short spoken acknowledgement before an action runs. */
+    fun ack(ctx: Context) = say(ctx, acks.random())
+
     fun say(ctx: Context, text: String) {
         Bus.log("Jarvis: $text")
         init(ctx)
