@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var toggleBtn: TextView
     private lateinit var overlayBtn: TextView
     private lateinit var logView: TextView
+    private lateinit var voiceLabel: TextView
     private val logLines = ArrayDeque<String>()
     private val openCmds = mutableSetOf<String>()
     private val openCats = mutableSetOf<String>()
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
     // ---------- lifecycle ----------
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        Speaker.init(this)
         window.statusBarColor = BG
         window.navigationBarColor = BG
         val sv = ScrollView(this).apply { setBackgroundColor(BG); isFillViewport = true }
@@ -108,6 +110,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshHeader()
+        voiceLabel.text = Speaker.label()
         overlayBtn.visibility = if (Settings.canDrawOverlays(this)) View.GONE else View.VISIBLE
         if (recordingKey == null) renderList()
     }
@@ -191,6 +194,43 @@ class MainActivity : Activity() {
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }, lp(6))
+
+        card.addView(label("Jarvis voice", 14f, TXT, true), lp(16))
+        voiceLabel = label(Speaker.label(), 12f, DIM, false, true)
+        card.addView(voiceLabel, lp(2))
+        val vrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun step(d: Int) {
+            voiceLabel.text = Speaker.cycle(this@MainActivity, d)
+            Speaker.say(this@MainActivity, "Good morning, sir. At your service.")
+        }
+        vrow.addView(pill("PREV", CARD2, TXT) { step(-1) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        vrow.addView(pill("NEXT", CARD2, TXT) { step(1) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+        vrow.addView(pill("TEST", RED) { Speaker.say(this@MainActivity, "Good morning, sir. It's eight a.m.") },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+        card.addView(vrow, lp(8))
+
+        val pitch = prefs.getFloat("pitch", 0.85f)
+        val pitchLabel = label("Voice depth  %.2f".format(pitch), 13f, TXT)
+        card.addView(pitchLabel, lp(12))
+        card.addView(label("lower = deeper", 11f, DIM))
+        card.addView(SeekBar(this).apply {
+            max = 14; progress = ((pitch - 0.5f) * 20).toInt()
+            progressTintList = ColorStateList.valueOf(RED)
+            thumbTintList = ColorStateList.valueOf(RED)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                    val v = 0.5f + p / 20f
+                    prefs.edit().putFloat("pitch", v).apply()
+                    pitchLabel.text = "Voice depth  %.2f".format(v)
+                    Speaker.applyVoice(this@MainActivity)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {
+                    Speaker.say(this@MainActivity, "At your service, sir.")
+                }
             })
         }, lp(6))
 
