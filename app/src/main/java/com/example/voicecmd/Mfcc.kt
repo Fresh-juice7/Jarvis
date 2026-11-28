@@ -117,14 +117,18 @@ object Mfcc {
     }
 }
 
+class MatchResult(val key: String?, val best: Float, val second: Float, val secondKey: String?)
+
 object Matcher {
-    /** Returns (best key, best score, second-best score). */
-    fun best(t: Map<String, List<Array<FloatArray>>>, q: Array<FloatArray>): Triple<String?, Float, Float> {
-        var bk: String? = null; var b1 = Float.MAX_VALUE; var b2 = Float.MAX_VALUE
+    /** Finds the closest command, and the runner-up (to tell if two commands sound too alike). */
+    fun best(t: Map<String, List<Array<FloatArray>>>, q: Array<FloatArray>): MatchResult {
+        var bk: String? = null; var b1 = Float.MAX_VALUE
+        var k2: String? = null; var b2 = Float.MAX_VALUE
         for ((k, list) in t) {
             val s = list.minOf { Mfcc.dtw(q, it) }
-            if (s < b1) { b2 = b1; b1 = s; bk = k } else if (s < b2) b2 = s
+            if (s < b1) { b2 = b1; k2 = bk; b1 = s; bk = k }
+            else if (s < b2) { b2 = s; k2 = k }
         }
-        return Triple(bk, b1, b2)
+        return MatchResult(bk, b1, b2, k2)
     }
 }
