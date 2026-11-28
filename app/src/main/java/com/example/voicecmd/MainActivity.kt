@@ -48,6 +48,8 @@ class MainActivity : Activity() {
     private var query = ""
     @Volatile private var recordingKey: String? = null
     private val prefs by lazy { getSharedPreferences("p", MODE_PRIVATE) }
+    private val reqExport = 101
+    private val reqImport = 102
 
     // ---------- small UI helpers ----------
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -94,6 +96,7 @@ class MainActivity : Activity() {
 
         buildHeader(col)
         buildSettings(col)
+        buildBackup(col)
         buildSearch(col)
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(listBox, lp(4))
@@ -125,7 +128,7 @@ class MainActivity : Activity() {
     }
 
     private fun addLog(s: String) {
-        logLines.addFirst(s); while (logLines.size > 12) logLines.removeLast()
+        logLines.addFirst(s); while (logLines.size > 14) logLines.removeLast()
         logView.text = logLines.joinToString("\n")
     }
 
@@ -178,24 +181,36 @@ class MainActivity : Activity() {
         }
         card.addView(overlayBtn, lp(0))
 
-        val thr = prefs.getFloat("thr", 3.8f)
-        val thrLabel = label("Strictness  %.1f".format(thr), 14f, TXT, true)
-        card.addView(thrLabel, lp(8))
-        card.addView(label("lower = stricter, higher = more forgiving", 11f, DIM))
+        val ratio = prefs.getFloat("ratio", 1.7f)
+        val ratioLabel = label("Strictness  %.1f".format(ratio), 14f, TXT, true)
+        card.addView(ratioLabel, lp(8))
+        card.addView(label("lower = stricter, higher = more forgiving. The log shows each score.", 11f, DIM))
         card.addView(SeekBar(this).apply {
-            max = 50; progress = ((thr - 1f) * 10).toInt()
+            max = 17; progress = ((ratio - 1.1f) * 10).toInt()
             progressTintList = ColorStateList.valueOf(RED)
             thumbTintList = ColorStateList.valueOf(RED)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                    val v = 1f + p / 10f
-                    prefs.edit().putFloat("thr", v).apply()
-                    thrLabel.text = "Strictness  %.1f".format(v)
+                    val v = 1.1f + p / 10f
+                    prefs.edit().putFloat("ratio", v).apply()
+                    ratioLabel.text = "Strictness  %.1f".format(v)
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
         }, lp(6))
+
+        fun sw(text: String, key: String, def: Boolean) = Switch(this).apply {
+            this.text = text; setTextColor(TXT); textSize = 14f
+            isChecked = prefs.getBoolean(key, def)
+            setPadding(0, dp(10), 0, dp(10))
+            setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
+        }
+        card.addView(sw("Off in silent / vibrate mode", "pauseSilent", true), lp(6))
+        card.addView(sw("Off in Do Not Disturb", "pauseDnd", true), lp(0))
+        card.addView(sw("Only react to my voice (ignores voices in videos)", "voiceGate", true), lp(0))
+        card.addView(sw("Resume the video after Jarvis answers", "resume", true), lp(0))
+        card.addView(sw("Echo cancel (try if videos still trigger it, then re-record your samples)", "aec", false), lp(0))
 
         card.addView(label("Jarvis voice", 14f, TXT, true), lp(16))
         voiceLabel = label(Speaker.label(), 12f, DIM, false, true)
@@ -233,16 +248,58 @@ class MainActivity : Activity() {
                 }
             })
         }, lp(6))
-
-        fun sw(text: String, key: String) = Switch(this).apply {
-            this.text = text; setTextColor(TXT); textSize = 14f
-            isChecked = prefs.getBoolean(key, true)
-            setPadding(0, dp(10), 0, dp(10))
-            setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
-        }
-        card.addView(sw("Off in silent / vibrate mode", "pauseSilent"), lp(6))
-        card.addView(sw("Off in Do Not Disturb", "pauseDnd"), lp(0))
         col.addView(card, lp(18))
+    }
+
+    // ---------- backup card ----------
+    private fun buildBackup(col: LinearLayout) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = bg(CARD, 16)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        card.addView(label("Backup", 14f, TXT, true))
+        card.addView(label("Save all recordings to a .zip (keep it safe, or move to a new phone) and load them back.", 11f, DIM))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(pill("EXPORT", RED) { exportRecordings() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(pill("IMPORT", CARD2, TXT) { importRecordings() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+        card.addView(row, lp(10))
+        col.addView(card, lp(12))
+    }
+
+    private fun exportRecordings() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "jarvis-recordings.zip")
+        }
+        startActivityForResult(i, reqExport)
+    }
+
+    private fun importRecordings() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(i, reqImport)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        thread {
+            try {
+                if (requestCode == reqExport) {
+                    val n = contentResolver.openOutputStream(uri)?.use { Store.exportZip(this, it) } ?: 0
+                    Bus.log("Exported $n recordings")
+                } else if (requestCode == reqImport) {
+                    val r = contentResolver.openInputStream(uri)?.use { Store.importZip(this, it) } ?: Pair(0, 0)
+                    Bus.log("Imported ${r.first} recordings (${r.second} skipped)")
+                    runOnUiThread { renderList() }
+                }
+            } catch (e: Exception) { Bus.log("Backup error: ${e.message}") }
+        }
     }
 
     private fun buildSearch(col: LinearLayout) {
@@ -258,6 +315,11 @@ class MainActivity : Activity() {
     // ---------- command list ----------
     private fun renderList() {
         listBox.removeAllViews()
+        if (query.isEmpty() || "wake word hey jarvis".contains(query)) {
+            listBox.addView(label("WAKE WORD", 12f, DIM, true, true).apply { setPadding(dp(4), dp(14), 0, dp(4)) })
+            listBox.addView(commandCard(Store.WAKE, "Hey Jarvis",
+                "Say only: \"Hey Jarvis\" (pauses a playing video, then waits for your command)"))
+        }
         val cats = Actions.all.entries.groupBy { it.value.cat }
         for ((cat, entries) in cats) {
             val shown = entries.filter {
@@ -344,7 +406,7 @@ class MainActivity : Activity() {
         Bus.log("Say the phrase now...")
         thread {
             Thread.sleep(400)
-            val pcm = try { Mic.readUtterance(12000) } catch (e: Exception) { Bus.log("Mic error: ${e.message}"); null }
+            val pcm = try { Mic.readUtterance(this, 12000) } catch (e: Exception) { Bus.log("Mic error: ${e.message}"); null }
             runOnUiThread {
                 recordingKey = null
                 if (pcm != null) { Store.save(this, key, pcm); Bus.log("Saved (${pcm.size * 1000 / 16000} ms)") }
