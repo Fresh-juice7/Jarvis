@@ -2,7 +2,24 @@ package com.example.voicecmd
 
 import kotlin.math.*
 
-/** Voice features (MFCC) + DTW matching. Compares YOUR recordings to what is heard now. */
+/** Features of one recording: cepstra per 10 ms frame, frame loudness, and average pitch. */
+class Feat(val ceps: Array<FloatArray>, val logE: FloatArray, val f0: Float) {
+    val n: Int get() = ceps.size
+
+    /** Average cepstrum = rough "colour" of the voice + microphone in this recording. */
+    val mean: FloatArray by lazy {
+        val m = FloatArray(NC)
+        if (ceps.isNotEmpty()) {
+            for (f in ceps) for (d in 0 until NC) m[d] += f[d]
+            for (d in 0 until NC) m[d] /= ceps.size
+        }
+        m
+    }
+
+    companion object { const val NC = 12 }
+}
+
+/** Voice features (MFCC + deltas) and DTW matching. */
 object Mfcc {
     const val SR = 16000
     private const val FRAME = 400
@@ -10,9 +27,12 @@ object Mfcc {
     private const val NFFT = 512
     private const val NMEL = 26
     private const val NCEP = 13
+    private const val DROP = 4.6f // frames quieter than (loudest - this) at the edges are cut off
+
     private val window = FloatArray(FRAME) { (0.54 - 0.46 * cos(2 * PI * it / (FRAME - 1))).toFloat() }
     private val mel = buildMel()
     private val dct = Array(NCEP) { k -> FloatArray(NMEL) { n -> cos(PI * k * (n + 0.5) / NMEL).toFloat() } }
+    private val lifter = FloatArray(NCEP) { (1 + 11 * sin(PI * it / 22)).toFloat() }
 
     private fun hz2mel(f: Double) = 2595 * log10(1 + f / 700)
     private fun mel2hz(m: Double) = 700 * (10.0.pow(m / 2595) - 1)
@@ -64,16 +84,67 @@ object Mfcc {
         }
     }
 
-    /** Returns frames x 12 coefficients, normalized per recording. */
-    fun compute(pcm: ShortArray): Array<FloatArray> {
-        val x = FloatArray(pcm.size) { pcm[it] / 32768f }
+    /** Pitch (Hz) of the 400-sample frame starting at [start], or 0 if not clearly voiced. */
+    private fun pitch(x: FloatArray, start: Int): Float {
+        val n = 200
+        if (start + FRAME > x.size) return 0f
+        var e0 = 0f
+        for (i in 0 until n) e0 += x[start + i] * x[start + i]
+        if (e0 < 1e-6f) return 0f
+        val r = FloatArray(201)
+        var best = 0f; var bestLag = 0
+        for (lag in 32..200) {
+            var s = 0f; var el = 1e-9f
+            for (i in 0 until n) {
+                val b = x[start + i + lag]
+                s += x[start + i] * b; el += b * b
+            }
+            val nr = s / sqrt(e0 * el)
+            r[lag] = nr
+            if (nr > best) { best = nr; bestLag = lag }
+        }
+        if (best < 0.55f) return 0f
+        var lag = bestLag
+        val half = lag / 2
+        if (half >= 32 && r[half] >= 0.9f * best) lag = half // avoid "one octave too low" mistakes
+        return SR.toFloat() / lag
+    }
+
+    /** Cuts quiet frames off the start and end. */
+    private fun trim(ceps: Array<FloatArray>, logE: FloatArray, f0: Float): Feat {
+        if (ceps.isEmpty()) return Feat(ceps, logE, f0)
+        var emax = logE[0]
+        for (e in logE) if (e > emax) emax = e
+        var first = 0
+        while (first < logE.size - 1 && logE[first] < emax - DROP) first++
+        var last = logE.size - 1
+        while (last > first && logE[last] < emax - DROP) last--
+        first = max(0, first - 2); last = min(logE.size - 1, last + 2)
+        return Feat(ceps.copyOfRange(first, last + 1), logE.copyOfRange(first, last + 1), f0)
+    }
+
+    /** Drops the first [from] frames (used to cut the "Hey Jarvis" off a full phrase). */
+    fun cut(f: Feat, from: Int): Feat {
+        if (from >= f.n) return Feat(emptyArray(), FloatArray(0), f.f0)
+        return trim(f.ceps.copyOfRange(from, f.n), f.logE.copyOfRange(from, f.n), f.f0)
+    }
+
+    fun extract(pcm: ShortArray): Feat {
+        val orig = FloatArray(pcm.size) { pcm[it] / 32768f }
+        val x = orig.copyOf()
         for (i in x.size - 1 downTo 1) x[i] -= 0.97f * x[i - 1]
         val nFrames = if (x.size >= FRAME) (x.size - FRAME) / HOP + 1 else 0
-        val out = Array(nFrames) { FloatArray(NCEP - 1) }
+        val ceps = Array(nFrames) { FloatArray(Feat.NC) }
+        val logE = FloatArray(nFrames)
         val re = FloatArray(NFFT); val im = FloatArray(NFFT); val e = FloatArray(NMEL)
         for (f in 0 until nFrames) {
             re.fill(0f); im.fill(0f)
-            for (i in 0 until FRAME) re[i] = x[f * HOP + i] * window[i]
+            var en = 0f
+            for (i in 0 until FRAME) {
+                val v = x[f * HOP + i] * window[i]
+                re[i] = v; en += v * v
+            }
+            logE[f] = ln(en + 1e-9f)
             fft(re, im)
             for (m in 0 until NMEL) {
                 var s = 0f
@@ -83,16 +154,42 @@ object Mfcc {
             for (c in 1 until NCEP) {
                 var s = 0f
                 for (m in 0 until NMEL) s += dct[c][m] * e[m]
-                out[f][c - 1] = s
+                ceps[f][c - 1] = s * lifter[c]
             }
         }
-        // mean/variance normalization (removes volume + mic differences)
-        for (c in 0 until NCEP - 1) {
-            var mean = 0f; for (f in out) mean += f[c]; mean /= max(1, nFrames)
-            var v = 0f; for (f in out) v += (f[c] - mean) * (f[c] - mean); v = sqrt(v / max(1, nFrames)) + 1e-6f
-            for (f in out) f[c] = (f[c] - mean) / v
+        // average pitch over the loudest (voiced) frames
+        var emax = -1e9f
+        for (v in logE) if (v > emax) emax = v
+        val pitches = ArrayList<Float>()
+        for (f in 0 until nFrames) if (logE[f] > emax - 2.5f) {
+            val p = pitch(orig, f * HOP)
+            if (p > 0f) pitches.add(p)
         }
-        return out
+        val f0 = if (pitches.size >= 5) pitches.sorted()[pitches.size / 2] else 0f
+        return trim(ceps, logE, f0)
+    }
+
+    /** Per-recording normalization (removes volume/mic differences) + delta features: frames x 24. */
+    fun norm(f: Feat): Array<FloatArray> {
+        val n = f.ceps.size
+        val nc = Feat.NC
+        if (n == 0) return emptyArray()
+        val mean = FloatArray(nc); val sd = FloatArray(nc)
+        for (fr in f.ceps) for (c in 0 until nc) mean[c] += fr[c]
+        for (c in 0 until nc) mean[c] /= n
+        for (fr in f.ceps) for (c in 0 until nc) { val d = fr[c] - mean[c]; sd[c] += d * d }
+        for (c in 0 until nc) sd[c] = sqrt(sd[c] / n) + 1e-6f
+        val st = Array(n) { t -> FloatArray(nc) { c -> (f.ceps[t][c] - mean[c]) / sd[c] } }
+        return Array(n) { t ->
+            val out = FloatArray(2 * nc)
+            for (c in 0 until nc) {
+                out[c] = st[t][c]
+                val p1 = st[min(t + 1, n - 1)][c]; val m1 = st[max(t - 1, 0)][c]
+                val p2 = st[min(t + 2, n - 1)][c]; val m2 = st[max(t - 2, 0)][c]
+                out[nc + c] = (p1 - m1 + 2 * (p2 - m2)) / 5f
+            }
+            out
+        }
     }
 
     private fun dist(a: FloatArray, b: FloatArray): Float {
@@ -101,34 +198,30 @@ object Mfcc {
         return sqrt(s)
     }
 
-    /** Lower = more similar. */
+    /** Lower = more similar. Returns Float.MAX_VALUE when the lengths are too different to be the same phrase. */
     fun dtw(a: Array<FloatArray>, b: Array<FloatArray>): Float {
         val n = a.size; val m = b.size
-        if (n == 0 || m == 0 || max(n, m) > 2 * min(n, m)) return Float.MAX_VALUE
+        if (n < 8 || m < 8) return Float.MAX_VALUE
+        if (max(n, m) > 2.2f * min(n, m)) return Float.MAX_VALUE
+        val w = max(8, (0.3f * max(n, m)).toInt())
         val inf = Float.MAX_VALUE / 4
-        var prev = FloatArray(m + 1) { inf }; var cur = FloatArray(m + 1)
+        var prev = FloatArray(m + 1) { inf }
+        var cur = FloatArray(m + 1) { inf }
         prev[0] = 0f
         for (i in 1..n) {
             cur.fill(inf)
-            for (j in 1..m) cur[j] = dist(a[i - 1], b[j - 1]) + min(prev[j - 1], min(prev[j], cur[j - 1]))
+            val c = (i.toLong() * m / n).toInt()
+            val lo = max(1, c - w); val hi = min(m, c + w)
+            for (j in lo..hi) {
+                val d = dist(a[i - 1], b[j - 1])
+                val diag = prev[j - 1] + 2f * d
+                val up = prev[j] + d
+                val left = cur[j - 1] + d
+                cur[j] = min(diag, min(up, left))
+            }
             val t = prev; prev = cur; cur = t
         }
-        return prev[m] / (n + m)
-    }
-}
-
-class MatchResult(val key: String?, val best: Float, val second: Float, val secondKey: String?)
-
-object Matcher {
-    /** Finds the closest command, and the runner-up (to tell if two commands sound too alike). */
-    fun best(t: Map<String, List<Array<FloatArray>>>, q: Array<FloatArray>): MatchResult {
-        var bk: String? = null; var b1 = Float.MAX_VALUE
-        var k2: String? = null; var b2 = Float.MAX_VALUE
-        for ((k, list) in t) {
-            val s = list.minOf { Mfcc.dtw(q, it) }
-            if (s < b1) { b2 = b1; k2 = bk; b1 = s; bk = k }
-            else if (s < b2) { b2 = s; k2 = k }
-        }
-        return MatchResult(bk, b1, b2, k2)
+        val r = prev[m]
+        return if (r >= inf) Float.MAX_VALUE else r / (n + m)
     }
 }
