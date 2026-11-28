@@ -11,7 +11,7 @@ private fun meanOf(v: List<FloatArray>): FloatArray {
     val out = FloatArray(Feat.NC)
     if (v.isEmpty()) return out
     for (a in v) for (d in out.indices) out[d] += a[d]
-    for (d in out.indices) out[d] /= v.size
+    for (d in out.indices) out[d] = out[d] / v.size.toFloat()
     return out
 }
 
