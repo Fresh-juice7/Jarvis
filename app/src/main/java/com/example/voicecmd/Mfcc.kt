@@ -11,7 +11,7 @@ class Feat(val ceps: Array<FloatArray>, val logE: FloatArray, val f0: Float) {
         val m = FloatArray(NC)
         if (ceps.isNotEmpty()) {
             for (f in ceps) for (d in 0 until NC) m[d] += f[d]
-            for (d in 0 until NC) m[d] /= ceps.size
+            for (d in 0 until NC) m[d] = m[d] / ceps.size.toFloat()
         }
         m
     }
@@ -176,7 +176,7 @@ object Mfcc {
         if (n == 0) return emptyArray()
         val mean = FloatArray(nc); val sd = FloatArray(nc)
         for (fr in f.ceps) for (c in 0 until nc) mean[c] += fr[c]
-        for (c in 0 until nc) mean[c] /= n
+        for (c in 0 until nc) mean[c] = mean[c] / n.toFloat()
         for (fr in f.ceps) for (c in 0 until nc) { val d = fr[c] - mean[c]; sd[c] += d * d }
         for (c in 0 until nc) sd[c] = sqrt(sd[c] / n) + 1e-6f
         val st = Array(n) { t -> FloatArray(nc) { c -> (f.ceps[t][c] - mean[c]) / sd[c] } }
