@@ -101,7 +101,7 @@ class ListenService : Service() {
                 if (act != null) {
                     // mic off while the reply plays so it doesn't hear itself
                     ar.stop()
-                    try { Player.playRandom(this) } catch (e: Exception) { Bus.log("Reply error: ${e.message}") }
+                    if (!act.speaks) Speaker.ack(this)
                     Handler(Looper.getMainLooper()).post {
                         try { act.exec(this) } catch (e: Exception) { Bus.log("Error: ${e.message}") }
                     }
