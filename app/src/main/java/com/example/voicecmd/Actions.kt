@@ -23,7 +23,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.random.Random
 
-class Action(val label: String, val cat: String, val phrase: String, val exec: (Context) -> Unit)
+class Action(val label: String, val cat: String, val phrase: String, val speaks: Boolean, val exec: (Context) -> Unit)
 
 /**
  * ADD YOUR OWN COMMANDS in the init block below. One add(...) line = one command in the app:
@@ -51,8 +51,11 @@ object Actions {
         "My phone battery and I have one thing in common. We both run out of energy by noon."
     )
 
+    // commands that already talk by themselves (no "Right away, sir" before them)
+    private val selfSpeaking = setOf("good_morning", "good_night", "timer5")
+
     private fun add(key: String, cat: String, label: String, phrase: String, exec: (Context) -> Unit) {
-        all[key] = Action(label, cat, "Hey Jarvis, $phrase", exec)
+        all[key] = Action(label, cat, "Hey Jarvis, $phrase", cat == ASK || key in selfSpeaking, exec)
     }
 
     init {
