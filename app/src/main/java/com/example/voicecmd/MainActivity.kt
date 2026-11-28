@@ -258,11 +258,6 @@ class MainActivity : Activity() {
     // ---------- command list ----------
     private fun renderList() {
         listBox.removeAllViews()
-        if (query.isEmpty() || "reply yes sir".contains(query)) {
-            listBox.addView(label("REPLY", 12f, DIM, true, true).apply { setPadding(dp(4), dp(14), 0, dp(4)) })
-            listBox.addView(commandCard(Store.RESPONSE, "Reply voice",
-                "Played after every command, e.g. \"Yes sir\" (one picked at random)"))
-        }
         val cats = Actions.all.entries.groupBy { it.value.cat }
         for ((cat, entries) in cats) {
             val shown = entries.filter {
