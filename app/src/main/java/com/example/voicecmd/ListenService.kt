@@ -117,11 +117,16 @@ class ListenService : Service() {
     private fun match(utt: ShortArray): Action? {
         val templates = Store.loadAll(this)
         if (templates.isEmpty()) { Bus.log("No recordings yet"); return null }
-        val (key, best, second) = Matcher.best(templates, Mfcc.compute(utt))
+        val r = Matcher.best(templates, Mfcc.compute(utt))
         val thr = getSharedPreferences("p", MODE_PRIVATE).getFloat("thr", 3.8f)
-        Bus.log("heard: $key score %.2f (2nd %.2f, limit %.1f)".format(best, if (second > 100f) 99f else second, thr))
-        val act = key?.let { Actions.all[it] } ?: return null
-        if (best < thr && second > best * 1.1f) { Bus.log("→ ${act.label}"); return act }
-        return null
+        val act = r.key?.let { Actions.all[it] } ?: return null
+        val verdict = when {
+            r.best >= thr -> "NOT RUN: score is above the limit, raise the strictness slider"
+            r.second <= r.best * 1.05f -> "NOT RUN: too close to ${r.secondKey}, record more samples of both"
+            else -> "OK"
+        }
+        val sec = if (r.second > 100f) "-" else "%.2f".format(r.second)
+        Bus.log("heard %s %.2f | next %s %s | limit %.1f -> %s".format(r.key, r.best, r.secondKey ?: "-", sec, thr, verdict))
+        return if (verdict == "OK") act else null
     }
 }
