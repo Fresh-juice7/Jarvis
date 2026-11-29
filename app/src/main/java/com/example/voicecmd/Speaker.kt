@@ -4,12 +4,14 @@ import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Speaks answers out loud (time, battery, jokes...) with a deep, British "Jarvis" style voice. */
 object Speaker {
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
     private val pending = ArrayList<String>()
+    private val busy = AtomicInteger(0)
 
     // Google voice codes that are male, best first. Phones differ in which voices are installed,
     // so the app also has a voice picker (PREV / NEXT) in the settings card.
@@ -94,11 +96,23 @@ object Speaker {
         }
     }
 
+    /** Runs slow work (internet, location) off the main thread; waitDone() keeps the mic off until it has finished talking. */
+    fun async(block: () -> Unit) {
+        busy.incrementAndGet()
+        Thread {
+            try { block() } catch (e: Exception) { Bus.log("Error: ${e.message}") } finally { busy.decrementAndGet() }
+        }.start()
+    }
+
     /** Lets the mic stay off until the spoken answer is finished (so it can't hear itself). */
-    fun waitDone(maxMs: Long = 8000) {
+    fun waitDone(maxMs: Long = 25000) {
         val end = System.currentTimeMillis() + maxMs
         Thread.sleep(400)
-        while (System.currentTimeMillis() < end &&
-            ((!ready && pending.isNotEmpty()) || tts?.isSpeaking == true)) Thread.sleep(100)
+        var idle = 0
+        while (System.currentTimeMillis() < end) {
+            val active = busy.get() > 0 || (!ready && pending.isNotEmpty()) || tts?.isSpeaking == true
+            if (active) idle = 0 else if (++idle >= 3) break
+            Thread.sleep(100)
+        }
     }
 }
