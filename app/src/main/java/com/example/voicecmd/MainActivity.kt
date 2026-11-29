@@ -34,12 +34,15 @@ class MainActivity : Activity() {
     private val RED = Color.parseColor("#D71921")
     private val TXT = Color.parseColor("#F2F2F2")
     private val DIM = Color.parseColor("#8E8E93")
+    private val GREEN = Color.parseColor("#22B35E")
+    private val AMBER = Color.parseColor("#F5A623")
 
     private lateinit var listBox: LinearLayout
     private lateinit var dot: View
     private lateinit var statusText: TextView
     private lateinit var toggleBtn: TextView
     private lateinit var overlayBtn: TextView
+    private lateinit var notifBtn: TextView
     private lateinit var logView: TextView
     private lateinit var voiceLabel: TextView
     private val logLines = ArrayDeque<String>()
@@ -115,6 +118,7 @@ class MainActivity : Activity() {
         refreshHeader()
         voiceLabel.text = Speaker.label()
         overlayBtn.visibility = if (Settings.canDrawOverlays(this)) View.GONE else View.VISIBLE
+        notifBtn.visibility = if (NotifyListener.enabled(this)) View.GONE else View.VISIBLE
         if (recordingKey == null) renderList()
     }
 
@@ -123,6 +127,8 @@ class MainActivity : Activity() {
     private fun askPermissions() {
         val need = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
+        need += Manifest.permission.ACCESS_COARSE_LOCATION
+        need += Manifest.permission.ACCESS_FINE_LOCATION
         val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
@@ -150,11 +156,12 @@ class MainActivity : Activity() {
 
     private fun refreshHeader() {
         val on = ListenService.running
-        dot.background = bg(if (on) RED else DIM, oval = true)
-        statusText.text = when { recordingKey != null -> "RECORDING"; on -> "LISTENING"; else -> "OFF" }
-        statusText.setTextColor(if (on) RED else DIM)
-        toggleBtn.text = if (on) "STOP LISTENING" else "START LISTENING"
-        toggleBtn.background = if (on) bg(CARD2, 28, RED) else bg(RED, 28)
+        val c = when { recordingKey != null -> AMBER; on -> GREEN; else -> RED }
+        dot.background = bg(c, oval = true)
+        statusText.text = when { recordingKey != null -> "RECORDING"; on -> "ON - LISTENING"; else -> "OFF" }
+        statusText.setTextColor(c)
+        toggleBtn.text = if (on) "ON  -  TAP TO STOP" else "OFF  -  TAP TO START"
+        toggleBtn.background = bg(if (on) GREEN else RED, 28)
     }
 
     private fun toggleService() {
@@ -180,6 +187,10 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
         card.addView(overlayBtn, lp(0))
+        notifBtn = pill("Allow notification access (so Jarvis can read your notifications)", CARD2, RED) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        card.addView(notifBtn, lp(8))
 
         val ratio = prefs.getFloat("ratio", 1.7f)
         val ratioLabel = label("Strictness  %.1f".format(ratio), 14f, TXT, true)
