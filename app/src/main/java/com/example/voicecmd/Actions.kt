@@ -96,6 +96,10 @@ object Actions {
         add("dice", ASK, "Roll a dice", "roll a dice") { c -> say(c, "You rolled a ${Random.nextInt(1, 7)}.") }
         add("joke", ASK, "Tell a joke", "tell me a joke") { c -> say(c, jokes.random()) }
         add("are_you_there", ASK, "Are you there?", "are you there") { c -> say(c, "At your service, sir.") }
+        add("status", ASK, "Status report", "status") { c -> Info.status(c) }
+        add("weather", ASK, "Weather", "what's the weather") { c -> Info.weather(c) }
+        add("where_am_i", ASK, "Where am I", "where am I") { c -> Info.where(c) }
+        add("notifications", ASK, "Read notifications", "read my notifications") { c -> Info.notifications(c) }
 
         // ---------- MEDIA & VOLUME ----------
         add("play_pause", MEDIA, "Play / pause", "play or pause") { c -> mediaKey(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
